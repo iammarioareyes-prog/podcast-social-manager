@@ -14,6 +14,16 @@ const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "https://iamm-podcast-mgr-v1.
  * execution time is bounded by the slowest single post, not post count × time.
  */
 export async function GET() {
+  try {
+    return await runPostNow();
+  } catch (err) {
+    const msg = err instanceof Error ? `${err.message}\n${err.stack}` : String(err);
+    console.error("[post-now] Unhandled crash:", msg);
+    return NextResponse.json({ error: "post-now crashed", detail: msg }, { status: 500 });
+  }
+}
+
+async function runPostNow() {
   const supabase = createAgentSupabaseClient();
   const now = new Date();
 
