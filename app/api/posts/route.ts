@@ -1,17 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createServerSupabaseClient, createSSRSupabaseClient } from "@/lib/supabase";
+import { createServerSupabaseClient } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
 
-// GET /api/posts - Get all posts for the authenticated user
 export async function GET(req: NextRequest) {
   try {
-    const ssrClient = createSSRSupabaseClient();
-    const { data: { user } } = await ssrClient.auth.getUser();
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
     const supabase = createServerSupabaseClient();
     const { searchParams } = new URL(req.url);
 
@@ -23,7 +16,6 @@ export async function GET(req: NextRequest) {
     let query = supabase
       .from("posts")
       .select("*")
-      .eq("user_id", user.id)
       .order("created_at", { ascending: false })
       .range(offset, offset + limit - 1);
 
@@ -38,13 +30,8 @@ export async function GET(req: NextRequest) {
     const { data, error, count } = await query;
 
     if (error) {
-      // If Supabase is not configured, return mock data
       if (error.message.includes("relation") || error.message.includes("JWT")) {
-        return NextResponse.json({
-          posts: getMockPosts(),
-          total: 4,
-          message: "Using mock data - configure Supabase to use real data",
-        });
+        return NextResponse.json({ posts: getMockPosts(), total: 4 });
       }
       throw error;
     }
@@ -52,24 +39,12 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ posts: data, total: count });
   } catch (error) {
     console.error("GET /api/posts error:", error);
-    // Return mock data as fallback
-    return NextResponse.json({
-      posts: getMockPosts(),
-      total: 4,
-      message: "Using mock data - configure Supabase to use real data",
-    });
+    return NextResponse.json({ posts: getMockPosts(), total: 4 });
   }
 }
 
-// POST /api/posts - Create a new post
 export async function POST(req: NextRequest) {
   try {
-    const ssrClient = createSSRSupabaseClient();
-    const { data: { user } } = await ssrClient.auth.getUser();
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
     const body = await req.json();
     const {
       title,
@@ -96,7 +71,6 @@ export async function POST(req: NextRequest) {
     const { data, error } = await supabase
       .from("posts")
       .insert({
-        user_id: user.id,
         title,
         description,
         caption,
@@ -113,26 +87,8 @@ export async function POST(req: NextRequest) {
       .single();
 
     if (error) {
-      // If Supabase not configured, return mock success
       if (error.message.includes("relation") || error.message.includes("JWT")) {
-        return NextResponse.json({
-          post: {
-            id: `mock_${Date.now()}`,
-            title,
-            description,
-            caption,
-            hashtags,
-            platforms,
-            status,
-            scheduled_at,
-            content_url,
-            thumbnail_url,
-            platform_post_ids: {},
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-          },
-          message: "Mock post created - configure Supabase to persist data",
-        });
+        return NextResponse.json({ post: { id: `mock_${Date.now()}`, title, platforms, status } });
       }
       throw error;
     }
@@ -140,10 +96,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ post: data }, { status: 201 });
   } catch (error) {
     console.error("POST /api/posts error:", error);
-    return NextResponse.json(
-      { error: "Failed to create post" },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "Failed to create post" }, { status: 500 });
   }
 }
 

@@ -1,14 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { createSSRSupabaseClient } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
-
-async function getAuthUser() {
-  const ssrClient = createSSRSupabaseClient();
-  const { data: { user } } = await ssrClient.auth.getUser();
-  return user;
-}
 
 function serviceClient() {
   return createClient(
@@ -18,16 +11,10 @@ function serviceClient() {
 }
 
 export async function GET() {
-  const user = await getAuthUser();
-  if (!user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
   const supabase = serviceClient();
   const { data, error } = await supabase
     .from("voice_profile")
     .select("*")
-    .eq("user_id", user.id)
     .limit(1)
     .maybeSingle();
 
@@ -51,18 +38,12 @@ export async function GET() {
 }
 
 export async function PUT(request: NextRequest) {
-  const user = await getAuthUser();
-  if (!user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
   const supabase = serviceClient();
   const body = await request.json();
 
   const { data: existing } = await supabase
     .from("voice_profile")
     .select("id")
-    .eq("user_id", user.id)
     .limit(1)
     .maybeSingle();
 
@@ -77,7 +58,7 @@ export async function PUT(request: NextRequest) {
   } else {
     result = await supabase
       .from("voice_profile")
-      .insert({ ...body, user_id: user.id })
+      .insert(body)
       .select()
       .single();
   }

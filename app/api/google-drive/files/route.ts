@@ -1,21 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { createSSRSupabaseClient } from "@/lib/supabase";
 import { listDriveFiles } from "@/lib/google-drive";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const ssrClient = createSSRSupabaseClient();
-  const { data: { user } } = await ssrClient.auth.getUser();
-  if (!user) {
-    return NextResponse.json({ error: "Unauthorized", files: [] }, { status: 401 });
-  }
-
   const supabase = createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.SUPABASE_SERVICE_ROLE_KEY!
   );
+
   try {
     const { searchParams } = new URL(req.url);
     const folderId = searchParams.get("folderId") || undefined;
@@ -24,12 +18,10 @@ export async function GET(req: NextRequest) {
     const pageSize = parseInt(searchParams.get("pageSize") || "50");
     const pageToken = searchParams.get("pageToken") || undefined;
 
-    // Get stored access token from Supabase, scoped to this user
     const { data: connection } = await supabase
       .from("platform_connections")
       .select("access_token, refresh_token, token_expires_at, is_connected")
       .eq("platform", "google_drive")
-      .eq("user_id", user.id)
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle();
@@ -41,7 +33,6 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    // Always attempt token refresh if expired (or if we got here with a stale token)
     let accessToken = connection.access_token;
     const isExpired = connection.token_expires_at
       ? Date.now() > new Date(connection.token_expires_at).getTime() - 60000
@@ -61,20 +52,14 @@ export async function GET(req: NextRequest) {
       const refreshed = await refreshRes.json();
 
       if (!refreshRes.ok || !refreshed.access_token) {
-        // Refresh failed — mark as disconnected so the UI prompts reconnect
         console.error("Google Drive token refresh failed:", refreshed);
         await supabase
           .from("platform_connections")
           .update({ is_connected: false })
-          .eq("platform", "google_drive")
-          .eq("user_id", user.id);
+          .eq("platform", "google_drive");
 
         return NextResponse.json(
-          {
-            error: "token_expired",
-            message: "Google Drive session expired. Please reconnect in Settings.",
-            files: [],
-          },
+          { error: "token_expired", message: "Google Drive session expired. Please reconnect in Settings.", files: [] },
           { status: 401 }
         );
       }
@@ -84,23 +69,12 @@ export async function GET(req: NextRequest) {
         .from("platform_connections")
         .update({
           access_token: refreshed.access_token,
-          token_expires_at: new Date(
-            Date.now() + (refreshed.expires_in ?? 3600) * 1000
-          ).toISOString(),
+          token_expires_at: new Date(Date.now() + (refreshed.expires_in ?? 3600) * 1000).toISOString(),
         })
-        .eq("platform", "google_drive")
-        .eq("user_id", user.id);
+        .eq("platform", "google_drive");
     }
 
-    const result = await listDriveFiles({
-      folderId,
-      query,
-      mimeType,
-      pageSize,
-      pageToken,
-      accessToken,
-    });
-
+    const result = await listDriveFiles({ folderId, query, mimeType, pageSize, pageToken, accessToken });
     return NextResponse.json(result);
   } catch (error) {
     console.error("Google Drive files error:", error);
