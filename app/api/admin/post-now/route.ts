@@ -14,12 +14,14 @@ const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "https://iamm-podcast-mgr-v1.
  * execution time is bounded by the slowest single post, not post count × time.
  */
 export async function GET() {
+  // Minimal smoke test — remove once 500 is resolved
   try {
-    return await runPostNow();
+    const supabase = createAgentSupabaseClient();
+    const { data, error } = await supabase.from("posts").select("id").limit(1);
+    return NextResponse.json({ smoke: "ok", row: data?.[0] ?? null, dbError: error?.message ?? null });
   } catch (err) {
     const msg = err instanceof Error ? `${err.message}\n${err.stack}` : String(err);
-    console.error("[post-now] Unhandled crash:", msg);
-    return NextResponse.json({ error: "post-now crashed", detail: msg }, { status: 500 });
+    return NextResponse.json({ smoke: "CRASH", detail: msg }, { status: 500 });
   }
 }
 
