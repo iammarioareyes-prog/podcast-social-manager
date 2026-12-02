@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { createSSRSupabaseClient } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
 
@@ -8,22 +7,13 @@ export async function GET(request: NextRequest) {
   const searchParams = request.nextUrl.searchParams;
   const code = searchParams.get("code");
   const error = searchParams.get("error");
-
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || "https://iamm-podcast-mgr-v1.vercel.app";
+  const appUrl = "https://iamm-podcast-mgr-v1.vercel.app";
 
   if (error || !code) {
     return NextResponse.redirect(`${appUrl}/settings?error=tiktok_auth_failed`);
   }
 
   try {
-    // Get the authenticated user from their session cookie
-    const ssrClient = createSSRSupabaseClient();
-    const { data: { user } } = await ssrClient.auth.getUser();
-    if (!user) {
-      return NextResponse.redirect(`${appUrl}/login?next=/settings`);
-    }
-
-    // Service role client for DB writes
     const supabase = createClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
       process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -33,7 +23,6 @@ export async function GET(request: NextRequest) {
     const clientSecret = process.env.TIKTOK_CLIENT_SECRET!;
     const redirectUri = process.env.TIKTOK_REDIRECT_URI!;
 
-    // Exchange code for tokens
     const tokenRes = await fetch("https://open.tiktokapis.com/v2/oauth/token/", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -54,7 +43,6 @@ export async function GET(request: NextRequest) {
 
     const { access_token, refresh_token, expires_in, open_id } = tokenData;
 
-    // Get user info
     const userRes = await fetch(
       "https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name,username",
       { headers: { Authorization: `Bearer ${access_token}` } }
@@ -67,20 +55,35 @@ export async function GET(request: NextRequest) {
 
     const expiresAt = new Date(Date.now() + expires_in * 1000).toISOString();
 
-    await supabase.from("platform_connections").upsert(
-      {
-        user_id: user.id,
-        platform: "tiktok",
-        access_token,
-        refresh_token,
-        token_expires_at: expiresAt,
-        platform_user_id: open_id,
-        platform_username: username,
-        is_connected: true,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "user_id,platform" }
-    );
+    const payload = {
+      platform: "tiktok" as const,
+      access_token,
+      refresh_token,
+      token_expires_at: expiresAt,
+      platform_user_id: open_id,
+      platform_username: username,
+      is_connected: true,
+      updated_at: new Date().toISOString(),
+    };
+
+    const { error: upsertErr } = await supabase
+      .from("platform_connections")
+      .upsert(payload, { onConflict: "platform" });
+
+    if (upsertErr) {
+      const { data: existing } = await supabase
+        .from("platform_connections")
+        .select("id")
+        .eq("platform", "tiktok")
+        .limit(1)
+        .maybeSingle();
+
+      if (existing?.id) {
+        await supabase.from("platform_connections").update(payload).eq("id", existing.id);
+      } else {
+        await supabase.from("platform_connections").insert(payload);
+      }
+    }
 
     return NextResponse.redirect(`${appUrl}/settings?success=tiktok_connected`);
   } catch (err) {

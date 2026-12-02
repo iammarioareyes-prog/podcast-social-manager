@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { createSSRSupabaseClient } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
 
@@ -8,21 +7,13 @@ export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const code = searchParams.get("code");
   const error = searchParams.get("error");
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || "https://iamm-podcast-mgr-v1.vercel.app";
+  const appUrl = "https://iamm-podcast-mgr-v1.vercel.app";
 
   if (error || !code) {
     return NextResponse.redirect(`${appUrl}/settings?error=drive_auth_failed`);
   }
 
   try {
-    // Get the authenticated user from their session cookie
-    const ssrClient = createSSRSupabaseClient();
-    const { data: { user } } = await ssrClient.auth.getUser();
-    if (!user) {
-      return NextResponse.redirect(`${appUrl}/login?next=/settings`);
-    }
-
-    // Service role client for DB writes
     const supabase = createClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
       process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -48,14 +39,12 @@ export async function GET(request: NextRequest) {
       return NextResponse.redirect(`${appUrl}/settings?error=drive_token_failed&reason=${reason}`);
     }
 
-    // Fetch user info to get display name
     const userRes = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", {
       headers: { Authorization: `Bearer ${tokens.access_token}` },
     });
     const userInfo = await userRes.json();
 
     const payload = {
-      user_id: user.id,
       platform: "google_drive" as const,
       access_token: tokens.access_token,
       refresh_token: tokens.refresh_token,
@@ -70,13 +59,11 @@ export async function GET(request: NextRequest) {
       },
     };
 
-    // Try user-scoped upsert (after migration 004 runs)
     const { error: upsertErr } = await supabase
       .from("platform_connections")
-      .upsert(payload, { onConflict: "user_id,platform" });
+      .upsert(payload, { onConflict: "platform" });
 
     if (upsertErr) {
-      // Pre-migration fallback: update by platform only
       const { data: existing } = await supabase
         .from("platform_connections")
         .select("id")
