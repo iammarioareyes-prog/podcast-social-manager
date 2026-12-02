@@ -21,7 +21,7 @@ type SupabaseClient = ReturnType<typeof createAgentSupabaseClient>;
 export async function getDriveConnection(supabase: SupabaseClient): Promise<{ accessToken: string; userId: string | null } | null> {
   const { data: conn } = await supabase
     .from("platform_connections")
-    .select("access_token, refresh_token, token_expires_at, user_id")
+    .select("access_token, refresh_token, token_expires_at")
     .eq("platform", "google_drive")
     .order("created_at", { ascending: false })
     .limit(1)
@@ -53,11 +53,11 @@ export async function getDriveConnection(supabase: SupabaseClient): Promise<{ ac
           token_expires_at: new Date(Date.now() + (refreshed.expires_in ?? 3600) * 1000).toISOString(),
         })
         .eq("platform", "google_drive");
-      return { accessToken: refreshed.access_token, userId: conn.user_id ?? null };
+      return { accessToken: refreshed.access_token, userId: null };
     }
   }
 
-  return { accessToken: conn.access_token, userId: conn.user_id ?? null };
+  return { accessToken: conn.access_token, userId: null };
 }
 
 export async function getDriveAccessToken(supabase: SupabaseClient): Promise<string | null> {
