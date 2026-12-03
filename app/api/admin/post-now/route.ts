@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { createAgentSupabaseClient, markDriveIdsAsPosted } from "@/lib/agent-utils";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "https://iamm-podcast-mgr-v1.vercel.app";
 
@@ -155,7 +155,7 @@ async function runPostNow() {
 
 async function callPlatform(url: string, body: Record<string, unknown>): Promise<Record<string, string>> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 55_000); // 55s hard limit per platform
+  const timeout = setTimeout(() => controller.abort(), 115_000); // 115s hard limit per platform
   try {
     const res = await fetch(url, {
       method: "POST",

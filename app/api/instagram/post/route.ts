@@ -155,8 +155,8 @@ export async function POST(req: NextRequest) {
     let lastStatus = "";
     let attempts = 0;
 
-    while (statusCode === "IN_PROGRESS" && attempts < 15) {
-      await new Promise((r) => setTimeout(r, 3000));
+    while (statusCode === "IN_PROGRESS" && attempts < 20) {
+      await new Promise((r) => setTimeout(r, 4000));
       const statusRes = await fetch(
         `${GRAPH}/${containerId}?fields=status_code,status&access_token=${token}`
       );
