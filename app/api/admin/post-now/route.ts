@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
-import { createAgentSupabaseClient, markDriveIdsAsPosted } from "@/lib/agent-utils";
+import { createAgentSupabaseClient, markDriveIdsAsPosted, getDriveAccessToken } from "@/lib/agent-utils";
+
+const GRAPH = "https://graph.facebook.com/v21.0";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -26,6 +28,11 @@ export async function GET() {
 async function runPostNow() {
   const supabase = createAgentSupabaseClient();
   const now = new Date();
+
+  // ── Resolve pending Instagram containers from prior runs ─────────────────
+  // Vercel Hobby caps at 60s, so Instagram's CDN often isn't done in time.
+  // We store the container ID and finish publishing on the next cron run.
+  await resolveInstagramPending(supabase);
 
   // Look back up to 30 days so missed posts are never stranded.
   const lookbackStart = new Date(now);
@@ -115,7 +122,16 @@ async function runPostNow() {
       ]);
 
       const platformPostIds: Record<string, string> = {};
-      if (igRes.status === "fulfilled" && igRes.value.mediaId)   platformPostIds.instagram = igRes.value.mediaId;
+      if (igRes.status === "fulfilled") {
+        if (igRes.value.mediaId) {
+          platformPostIds.instagram = igRes.value.mediaId;
+        } else if (igRes.value.pendingContainerId) {
+          // Instagram's CDN still processing — save container ID; next cron publishes it
+          platformPostIds.instagram_pending = igRes.value.pendingContainerId;
+          if (igRes.value.permissionId) platformPostIds.instagram_drive_perm = igRes.value.permissionId;
+          if (igRes.value.driveFileId)  platformPostIds.instagram_drive_file  = igRes.value.driveFileId;
+        }
+      }
       if (ttRes.status === "fulfilled" && ttRes.value.publishId)  platformPostIds.tiktok   = ttRes.value.publishId;
       if (ytRes.status === "fulfilled" && ytRes.value.videoId)   platformPostIds.youtube   = ytRes.value.videoId;
 
@@ -151,6 +167,100 @@ async function runPostNow() {
   );
 
   return NextResponse.json({ success: true, posted: posts.length, results });
+}
+
+async function resolveInstagramPending(supabase: ReturnType<typeof createAgentSupabaseClient>) {
+  const lookback = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+  const { data: posts } = await supabase
+    .from("posts")
+    .select("id, platform_post_ids, drive_file_id")
+    .gte("published_at", lookback);
+
+  const pending = (posts || []).filter(
+    (p) => p.platform_post_ids?.instagram_pending && !p.platform_post_ids?.instagram
+  );
+  if (pending.length === 0) return;
+
+  console.log(`[IG-pending] Checking ${pending.length} pending container(s)…`);
+
+  const { data: conn } = await supabase
+    .from("platform_connections")
+    .select("access_token, platform_user_id, metadata")
+    .eq("platform", "instagram")
+    .eq("is_connected", true)
+    .single();
+
+  if (!conn?.access_token) {
+    console.error("[IG-pending] Instagram not connected — skipping pending resolution");
+    return;
+  }
+
+  const token = conn.access_token;
+  const igId = (conn.metadata as Record<string, string> | null)?.instagram_account_id || conn.platform_user_id;
+
+  for (const post of pending) {
+    const ids = post.platform_post_ids as Record<string, string>;
+    const containerId = ids.instagram_pending;
+    const permissionId = ids.instagram_drive_perm;
+    const driveFileId = ids.instagram_drive_file || post.drive_file_id;
+
+    try {
+      const statusRes = await fetch(`${GRAPH}/${containerId}?fields=status_code&access_token=${token}`);
+      const { status_code } = await statusRes.json() as { status_code: string };
+      console.log(`[IG-pending] Post ${post.id} container ${containerId}: ${status_code}`);
+
+      if (status_code === "FINISHED") {
+        const publishRes = await fetch(`${GRAPH}/${igId}/media_publish`, {
+          method: "POST",
+          body: new URLSearchParams({ creation_id: containerId, access_token: token }),
+        });
+        const publishData = await publishRes.json() as { id?: string; error?: { message: string } };
+
+        if (publishRes.ok && !publishData.error) {
+          const mediaId = publishData.id!;
+          console.log(`[IG-pending] Published post ${post.id}: mediaId=${mediaId}`);
+
+          const updated = { ...ids, instagram: mediaId };
+          delete updated.instagram_pending;
+          delete updated.instagram_drive_perm;
+          delete updated.instagram_drive_file;
+          await supabase.from("posts").update({ platform_post_ids: updated }).eq("id", post.id);
+
+          if (driveFileId && permissionId) {
+            getDriveAccessToken(supabase).then((tok) => {
+              if (!tok) return;
+              fetch(
+                `https://www.googleapis.com/drive/v3/files/${driveFileId}/permissions/${permissionId}`,
+                { method: "DELETE", headers: { Authorization: `Bearer ${tok}` } }
+              ).catch(() => {});
+            }).catch(() => {});
+          }
+        } else {
+          console.error(`[IG-pending] Publish failed for post ${post.id}:`, JSON.stringify(publishData));
+        }
+      } else if (status_code === "ERROR" || status_code === "EXPIRED") {
+        console.error(`[IG-pending] Container ${containerId} ended with ${status_code} — clearing`);
+        const updated = { ...ids };
+        delete updated.instagram_pending;
+        delete updated.instagram_drive_perm;
+        delete updated.instagram_drive_file;
+        await supabase.from("posts").update({ platform_post_ids: updated }).eq("id", post.id);
+
+        if (driveFileId && permissionId) {
+          getDriveAccessToken(supabase).then((tok) => {
+            if (!tok) return;
+            fetch(
+              `https://www.googleapis.com/drive/v3/files/${driveFileId}/permissions/${permissionId}`,
+              { method: "DELETE", headers: { Authorization: `Bearer ${tok}` } }
+            ).catch(() => {});
+          }).catch(() => {});
+        }
+      }
+      // IN_PROGRESS → leave for the next cron run
+    } catch (err) {
+      console.error(`[IG-pending] Error resolving post ${post.id}:`, err);
+    }
+  }
 }
 
 async function callPlatform(url: string, body: Record<string, unknown>): Promise<Record<string, string>> {

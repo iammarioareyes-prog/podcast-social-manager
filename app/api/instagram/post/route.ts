@@ -155,8 +155,10 @@ export async function POST(req: NextRequest) {
     let lastStatus = "";
     let attempts = 0;
 
-    while (statusCode === "IN_PROGRESS" && attempts < 20) {
-      await new Promise((r) => setTimeout(r, 4000));
+    // Poll for up to 9s (3×3s). Vercel Hobby caps at 60s total; longer polls happen
+    // in the next cron run via the pending-container resolution at the top of post-now.
+    while (statusCode === "IN_PROGRESS" && attempts < 3) {
+      await new Promise((r) => setTimeout(r, 3000));
       const statusRes = await fetch(
         `${GRAPH}/${containerId}?fields=status_code,status&access_token=${token}`
       );
@@ -169,6 +171,15 @@ export async function POST(req: NextRequest) {
     }
 
     if (statusCode !== "FINISHED") {
+      if (statusCode === "IN_PROGRESS") {
+        // Still processing — return pending info so post-now saves it and the next
+        // cron run can finish publishing once Instagram's CDN is done.
+        console.log(`[IG] Container ${containerId} still processing — returning pending`);
+        return NextResponse.json(
+          { pendingContainerId: containerId, permissionId: drivePermissionId, driveFileId: drivePermFileId },
+          { status: 202 }
+        );
+      }
       const detail = lastStatus || `no detail after ${attempts} polls`;
       console.error(`[IG] Not finished: ${statusCode} — ${detail}`);
       return NextResponse.json(
