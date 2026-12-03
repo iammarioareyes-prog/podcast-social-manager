@@ -57,6 +57,7 @@ export async function POST(req: NextRequest) {
       content_url,
       thumbnail_url,
       captions_json,
+      drive_file_id,
     } = body;
 
     if (!title || !platforms || platforms.length === 0) {
@@ -81,6 +82,7 @@ export async function POST(req: NextRequest) {
         content_url: content_url || null,
         thumbnail_url: thumbnail_url || null,
         captions_json: captions_json || null,
+        drive_file_id: drive_file_id || null,
         platform_post_ids: {},
       })
       .select()
